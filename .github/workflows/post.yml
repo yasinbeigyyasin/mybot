@@ -1,0 +1,42 @@
+name: zfilter-autopost
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zfilter-autopost
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: run bot
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          SOURCES: "filembad,persianvpnhub"
+          MAX_PER_POST: "6"
+          BRAND: "𝐙 𝐟𝐢𝐥𝐭𝐞𝐫"
+        run: python bot.py
+
+      - name: save seen file
+        run: |
+          if [ -f posted.json ]; then
+            git config user.name "zfilter-bot"
+            git config user.email "bot@users.noreply.github.com"
+            git add posted.json
+            git diff --cached --quiet || git commit -m "update posted.json"
+            git push
+          fi
