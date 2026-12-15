@@ -2,17 +2,25 @@ name: zfilter-live-mirror
 
 on:
   schedule:
-    - cron: "30 0 * * *"
-    - cron: "30 12 * * *"
+    # 4 starts per day (UTC) x 5h42m each = full 24h coverage
+    # 00:00 → covers 00:00-05:42 | 06:00 → 06:00-11:42
+    # 12:00 → covers 12:00-17:42 | 18:00 → 18:00-23:42
+    # 18-minute gaps are covered by the 45-min catch-up at job start
+    - cron: "0 0,6,12,18 * * *"
   workflow_dispatch: {}
 
 permissions:
   contents: write
 
+# never let two listener jobs run at the same time (prevents duplicate posts)
+concurrency:
+  group: zfilter-live
+  cancel-in-progress: false
+
 jobs:
   live:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 355            # GitHub max 6h job limit minus margin
     steps:
       - uses: actions/checkout@v4
 
@@ -32,7 +40,6 @@ jobs:
           SESSION_STRING: ${{ secrets.SESSION_STRING }}
           LIVE_SOURCE: "filembad"
           MAX_PER_POST: "10"
-          MAX_GROUPS_PER_RUN: "2"
           RUN_HOURS: "5.7"
           BRAND: "𝐙 𝐟𝐢𝐥𝐭𝐞𝐫"
         run: python live.py
