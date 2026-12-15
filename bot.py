@@ -37,6 +37,12 @@ BRAND = os.environ.get("BRAND", "𝐙 𝐟𝐢𝐥𝐭𝐞𝐫")
 # max configs per post
 MAX_PER_POST = int(os.environ.get("MAX_PER_POST", "6"))
 
+# MIRROR mode: every time the source channel posts a pack, mirror it 1:1
+# (one source message -> one branded post in your channel)
+MIRROR = os.environ.get("MIRROR", "1") == "1"
+# how many new source messages to publish per run (rest stay queued for next runs)
+MAX_GROUPS_PER_RUN = int(os.environ.get("MAX_GROUPS_PER_RUN", "2"))
+
 # remove configs whose server IP is in Iran (usually useless for Iranian users)
 SKIP_IRAN = os.environ.get("SKIP_IRAN", "1") == "1"
 
@@ -158,6 +164,37 @@ def save_seen(seen):
 # ----------------------------------------------------------------------------
 # main logic
 # ----------------------------------------------------------------------------
+MSG_SPLIT_RE = re.compile(r'data-post="([^"]+)"')
+
+
+def parse_groups(html):
+    """split a t.me/s/ page into messages and return [(post_id, [configs])]
+    in page order (oldest -> newest)."""
+    parts = MSG_SPLIT_RE.split(html)
+    groups = []
+    # parts = [head, post_id1, chunk1, post_id2, chunk2, ...]
+    for i in range(1, len(parts) - 1, 2):
+        pid = parts[i]
+        chunk = parts[i + 1]
+        import html as _html
+        chunk = _html.unescape(chunk)
+        cfgs = []
+        for m in CFG_RE.findall(chunk):
+            m = m.strip()
+            if len(m) >= 25 and m not in cfgs:
+                cfgs.append(m)
+        if cfgs:
+            groups.append((pid, cfgs))
+    # de-dup by post id keeping last occurrence (page can repeat pinned etc.)
+    seen_ids = {}
+    order = []
+    for pid, cfgs in groups:
+        if pid not in seen_ids:
+            order.append(pid)
+        seen_ids[pid] = cfgs
+    return [(pid, seen_ids[pid]) for pid in order]
+
+
 def collect():
     """scrape configs from the public preview of each channel"""
     found = []
@@ -243,11 +280,74 @@ def send_post(text):
 
 
 def run():
+    seen = load_seen()
+    now = int(time.time())
+
+    if MIRROR:
+        # gather source messages from all channels
+        groups = []
+        for ch in SOURCES:
+            h = fetch("https://t.me/s/" + ch)
+            if h:
+                groups += parse_groups(h)
+        print("source messages with configs:", len(groups))
+
+        pending = []
+        for pid, cfgs in groups:
+            new_cfgs = [c for c in cfgs if dedup_key(c) not in seen]
+            if new_cfgs:
+                pending.append((pid, new_cfgs))
+        print("messages with unseen configs:", len(pending))
+
+        if not pending:
+            print("nothing new - source channel has not posted a new pack")
+            save_seen(seen)
+            return
+
+        # newest first - we mirror the freshest packs, old backlog is skipped
+        pending = pending[::-1]
+
+        if len(pending) > MAX_GROUPS_PER_RUN:
+            # mark the stale backlog as seen so it is not retried forever
+            for pid, cfgs in pending[MAX_GROUPS_PER_RUN:]:
+                for c in cfgs:
+                    seen[dedup_key(c)] = now
+            pending = pending[:MAX_GROUPS_PER_RUN]
+
+        sent = 0
+        for pid, cfgs in pending:
+            items = []
+            for c in cfgs[:MAX_PER_POST]:
+                host = get_host(c)
+                country, city = geo(host)
+                seen[dedup_key(c)] = now          # mark as handled even if skipped
+                if SKIP_IRAN and country == "Iran":
+                    continue
+                items.append((c, country, city))
+            if not items:
+                continue
+            branded = []
+            for c, country, city in items:
+                flag = FLAGS.get(country, "🌐")
+                fa = PERSIAN.get(country, country or "")
+                name = ("%s | %s %s" % (BRAND, flag, fa)).strip()
+                branded.append((rename(c, name), country, city))
+            post = build_post(branded)
+            print("mirroring source message:", pid)
+            print(post)
+            if send_post(post):
+                sent += 1
+                print("posted ok:", pid)
+
+        save_seen(seen)
+        print("done. posts sent:", sent)
+        return
+
+    # ---- pool mode (MIRROR=0): mix configs from all channels into one post ----
     print("collect...")
     raw = collect()
     print("raw configs found:", len(raw))
 
-    seen = load_seen()
     fresh = []
     keys = set()
     for c in raw:
@@ -260,7 +360,6 @@ def run():
     print("fresh (not posted yet):", len(fresh))
 
     items = []
-    now = int(time.time())
     for c in fresh:
         if len(items) >= MAX_PER_POST:
             break
@@ -277,15 +376,12 @@ def run():
         save_seen(seen)
         return
 
-    # brand them
     branded = []
     for i, (c, country, city) in enumerate(items, 1):
         flag = FLAGS.get(country, "🌐")
         fa = PERSIAN.get(country, country or "")
-        name = "%s | %s %s" % (BRAND, flag, fa)
-        if country in ("Netherlands", "Germany", "United Kingdom", "United States") and sum(1 for x in items if x[1] == country) > 1:
-            pass
-        branded.append((rename(c, name.strip()), country, city))
+        name = ("%s | %s %s" % (BRAND, flag, fa)).strip()
+        branded.append((rename(c, name), country, city))
 
     post = build_post(branded)
     print(post)
