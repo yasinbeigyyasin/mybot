@@ -1,0 +1,49 @@
+name: zfilter-live-mirror
+
+on:
+  schedule:
+    - cron: "30 0 * * *"
+    - cron: "30 12 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install telethon
+        run: pip install -q telethon
+
+      - name: listen and mirror
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          SESSION_STRING: ${{ secrets.SESSION_STRING }}
+          LIVE_SOURCE: "filembad"
+          MAX_PER_POST: "10"
+          MAX_GROUPS_PER_RUN: "2"
+          RUN_HOURS: "5.7"
+          BRAND: "𝐙 𝐟𝐢𝐥𝐭𝐞𝐫"
+        run: python live.py
+
+      - name: save seen file
+        if: always()
+        run: |
+          if [ -f posted.json ]; then
+            git config user.name "zfilter-bot"
+            git config user.email "bot@users.noreply.github.com"
+            git add posted.json
+            git diff --cached --quiet || git commit -m "update posted.json"
+            git push
+          fi
