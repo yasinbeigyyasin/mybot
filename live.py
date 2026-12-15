@@ -103,12 +103,27 @@ async def main():
         except Exception as e:
             print("handler error:", e)
 
-    try:
-        await asyncio.wait_for(client.run_until_disconnected(), timeout=RUN_HOURS * 3600)
-    except asyncio.TimeoutError:
-        print("time window finished – exiting cleanly")
-    finally:
-        await client.disconnect()
+    while True:
+        try:
+            await asyncio.wait_for(client.run_until_disconnected(), timeout=RUN_HOURS * 3600)
+            # disconnected unexpectedly (network blip) - reconnect and keep going
+            print("disconnected from Telegram – reconnecting…")
+            await asyncio.sleep(3)
+            await client.connect()
+            print("reconnected ✔")
+        except asyncio.TimeoutError:
+            print("time window finished – exiting cleanly")
+            break
+        except Exception as e:
+            print("listener error:", e, "- retrying in 5s")
+            await asyncio.sleep(5)
+            try:
+                if not client.is_connected():
+                    await client.connect()
+            except Exception as e2:
+                print("reconnect failed:", e2)
+
+    await client.disconnect()
 
 
 if __name__ == "__main__":
