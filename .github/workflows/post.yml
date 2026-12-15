@@ -2,8 +2,8 @@ name: zfilter-autopost
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
-  workflow_dispatch: {}
+    - cron: "*/5 * * * *"    # every 5 minutes (UTC) - near real-time mirror of @filembad
+  workflow_dispatch: {}       # manual run button
 
 permissions:
   contents: write
@@ -26,8 +26,8 @@ jobs:
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
-          SOURCES: "filembad,persianvpnhub"
-          MAX_PER_POST: "6"
+          SOURCES: "filembad"
+          MAX_PER_POST: "10"
           BRAND: "𝐙 𝐟𝐢𝐥𝐭𝐞𝐫"
         run: python bot.py
 
